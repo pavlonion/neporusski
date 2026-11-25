@@ -13,6 +13,9 @@ pub(super) fn apply(rewrite: zyabra::Rewrite) {
     if let Some(term) = rewrite.term {
         send_term(term);
     }
+    for ch in rewrite.marks.chars() {
+        send_term(Term::Mark(ch));
+    }
     for _ in 0..rewrite.spaces {
         send_unicode(" ");
     }

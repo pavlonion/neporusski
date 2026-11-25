@@ -14,6 +14,9 @@ pub struct Rewrite {
     /// A mark is the other layout's character of the same key (`&` → `?`).
     /// `None` for a manual conversion that had no terminator.
     pub term: Option<Term>,
+    /// Marks typed after `term`, already in `switch_to`. Digits and dashes
+    /// can follow a command argument, and Pause has to take them too.
+    pub marks: String,
     /// Spaces typed after `term`. A sentence ends as `слово.` and then a
     /// space; Pause has to take that space too, or it deletes the period.
     pub spaces: u8,
@@ -30,6 +33,8 @@ struct Saved {
     inserted_script: Script,
     /// Mark as it was typed, in `term_script`. Space, Enter and Tab ignore it.
     term: Option<Term>,
+    /// Marks after `term`, as they appeared on screen.
+    marks: String,
     term_script: Script,
     /// Keep `term` as the character on screen. A sentence period stays a
     /// period; it is not the other layout's key.
@@ -43,6 +48,8 @@ struct Saved {
 pub struct Engine {
     buf: Vec<char>,
     overflow: bool,
+    /// The next word follows a flag or Tab completion and must stay as typed.
+    suppress_ahead: bool,
     /// The word currently on screen after the last Pause, autocorrect, or a
     /// committed word that was left as typed. Each Pause swaps the pair.
     /// Cleared on pause, navigation, password fields, and the next word.
@@ -55,6 +62,7 @@ impl Engine {
         Self {
             buf: Vec::new(),
             overflow: false,
+            suppress_ahead: false,
             last: None,
         }
     }
@@ -62,6 +70,7 @@ impl Engine {
     pub fn forget(&mut self) {
         self.buf.clear();
         self.overflow = false;
+        self.suppress_ahead = false;
         self.last = None;
     }
 
@@ -85,12 +94,14 @@ impl Engine {
             // The user is deleting already committed text. Undo would target
             // the wrong place, so drop the saved replacement.
             self.last = None;
+            self.suppress_ahead = false;
         }
     }
 
     pub fn cancel(&mut self) {
         self.buf.clear();
         self.overflow = false;
+        self.suppress_ahead = false;
         self.last = None;
     }
 
@@ -99,8 +110,14 @@ impl Engine {
         let overflow = self.overflow;
         self.buf.clear();
         self.overflow = false;
+        let suppress = self.suppress_ahead;
+        self.suppress_ahead = false;
+        if term == Term::Tab {
+            self.suppress_ahead = true;
+        }
         if overflow {
             self.last = None;
+            self.suppress_ahead = false;
             return None;
         }
         if original.is_empty() {
@@ -108,12 +125,23 @@ impl Engine {
                 if let Some(saved) = self.last.as_mut() {
                     saved.extra_spaces = saved.extra_spaces.saturating_add(1);
                 }
+            } else if let Term::Mark(ch) = term {
+                if ch == '-' {
+                    self.suppress_ahead = true;
+                }
+                if let Some(saved) = self.last.as_mut() {
+                    saved.marks.push(ch);
+                }
             } else {
                 self.last = None;
             }
             return None;
         }
         self.last = None;
+        if suppress {
+            self.remember_literal(&original, term);
+            return None;
+        }
         let Some(change) = autocorrect(&original, dict) else {
             self.remember_literal(&original, term);
             return None;
@@ -124,6 +152,7 @@ impl Engine {
             insert: change.text.clone(),
             switch_to: change.switch_to,
             term: Some(present_term(term, change.typed_in, change.switch_to)),
+            marks: String::new(),
             spaces: 0,
             caps,
         };
@@ -135,6 +164,7 @@ impl Engine {
             term: Some(term),
             term_script: change.typed_in,
             literal_term: false,
+            marks: String::new(),
             extra_spaces: 0,
             original_caps: change.release_caps.then_some(true),
             inserted_caps: caps,
@@ -156,6 +186,7 @@ impl Engine {
             term: Some(term),
             term_script: change.typed_in,
             literal_term: true,
+            marks: String::new(),
             extra_spaces: 0,
             original_caps: None,
             inserted_caps: None,
@@ -167,6 +198,7 @@ impl Engine {
     /// period, or comma is still that last replacement. Repeated presses
     /// keep swapping.
     pub fn force(&mut self) -> Option<Rewrite> {
+        self.suppress_ahead = false;
         if self.buf.is_empty() || self.overflow {
             self.overflow = false;
             self.buf.clear();
@@ -180,6 +212,7 @@ impl Engine {
             insert: change.text.clone(),
             switch_to: change.switch_to,
             term: None,
+            marks: String::new(),
             spaces: 0,
             caps: None,
         };
@@ -191,6 +224,7 @@ impl Engine {
             term: None,
             term_script: change.typed_in,
             literal_term: false,
+            marks: String::new(),
             extra_spaces: 0,
             original_caps: None,
             inserted_caps: None,
@@ -201,9 +235,22 @@ impl Engine {
     fn undo(&mut self) -> Option<Rewrite> {
         let saved = self.last.take()?;
         let term_len = usize::from(saved.term.is_some());
+        let mark_len = saved.marks.chars().count();
         let switch_to = saved.original_script;
+        let marks = if saved.literal_term {
+            saved.marks.clone()
+        } else {
+            saved
+                .marks
+                .chars()
+                .map(|ch| present_mark(ch, saved.term_script, switch_to))
+                .collect()
+        };
         let rewrite = Rewrite {
-            delete: saved.inserted.chars().count() + term_len + usize::from(saved.extra_spaces),
+            delete: saved.inserted.chars().count()
+                + term_len
+                + mark_len
+                + usize::from(saved.extra_spaces),
             insert: saved.original.clone(),
             switch_to,
             term: saved.term.map(|term| {
@@ -213,6 +260,7 @@ impl Engine {
                     present_term(term, saved.term_script, switch_to)
                 }
             }),
+            marks,
             spaces: saved.extra_spaces,
             caps: saved.original_caps,
         };
@@ -224,6 +272,7 @@ impl Engine {
             term: saved.term,
             term_script: saved.term_script,
             literal_term: saved.literal_term,
+            marks: saved.marks,
             extra_spaces: saved.extra_spaces,
             original_caps: saved.inserted_caps,
             inserted_caps: saved.original_caps,
@@ -238,6 +287,14 @@ fn present_term(term: Term, typed_in: Script, switch_to: Script) -> Term {
             Term::Mark(crate::keymap::other_mark(typed_in, ch).unwrap_or(ch))
         }
         other => other,
+    }
+}
+
+fn present_mark(ch: char, typed_in: Script, switch_to: Script) -> char {
+    if typed_in != switch_to {
+        crate::keymap::other_mark(typed_in, ch).unwrap_or(ch)
+    } else {
+        ch
     }
 }
 

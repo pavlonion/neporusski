@@ -691,6 +691,9 @@ fn apply(rewrite: Rewrite) {
             Term::Mark(ch) => post_char(ch),
         }
     }
+    for ch in rewrite.marks.chars() {
+        post_char(ch);
+    }
     for _ in 0..rewrite.spaces {
         post_key(KEY_SPACE, &[]);
     }

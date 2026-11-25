@@ -41,3 +41,25 @@ unstaged
 wip
 worktree
 worktrees
+# Команды, которые иначе перекладываются в русские слова.
+bg
+cc
+cd
+cp
+ctr
+dd
+df
+du
+fd
+fg
+gh
+ip
+jq
+ls
+nc
+nm
+ps
+rbd
+tc
+tr
+uv

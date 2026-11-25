@@ -303,6 +303,7 @@ mod tests {
         assert_eq!(autocorrect("вшаа", &dict).unwrap().text, "diff");
         assert_eq!(autocorrect("кь", &dict).unwrap().text, "rm");
         assert_eq!(autocorrect("згдд", &dict).unwrap().text, "pull");
+        assert_eq!(autocorrect("св", &dict).unwrap().text, "cd");
         assert!(!dict.has(Script::Ru, "пше"));
         assert!(dict.has(Script::En, "..."));
         let dots = autocorrect("ююю", &dict).unwrap();

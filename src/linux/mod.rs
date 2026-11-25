@@ -319,6 +319,9 @@ fn type_rewrite(app: &mut App, rewrite: &Rewrite) -> Result<(), String> {
     if let Some(term) = rewrite.term {
         type_term(&mut app.keys, rewrite.switch_to, term)?;
     }
+    for ch in rewrite.marks.chars() {
+        type_term(&mut app.keys, rewrite.switch_to, Term::Mark(ch))?;
+    }
     for _ in 0..rewrite.spaces {
         app.keys.tap(KeyCode::KEY_SPACE.0, false)?;
     }
