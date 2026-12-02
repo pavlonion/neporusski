@@ -19,12 +19,17 @@ pub struct Change {
 /// (`пРИВЕТ`, `hELLO`) is recased to `Привет` / `Hello` and stays on its
 /// layout. All capitals and a capital run after the first letter stay.
 ///
+/// `prev` is the word before this one as it stands on screen. A lone letter
+/// (`d`) is ambiguous: it is no English word, yet it may be typed on purpose.
+/// It is translated only when `prev` is not a word of the script the letter
+/// is typed in, so `the` keeps the `d` and a Russian word before it does not.
+///
 /// Trailing punctuation stays as it appeared on screen (`ghbdtn,` → `привет,`).
 /// A punctuation mark that is a letter on the other layout stays inside the
 /// word (`cj,frf` → `собака`). Nothing is changed when the typed stem is
 /// already a dictionary word, when both interpretations are words, or when
 /// neither is.
-pub fn autocorrect(word: &str, dict: &impl HasWords) -> Option<Change> {
+pub fn autocorrect(word: &str, dict: &impl HasWords, prev: Option<&str>) -> Option<Change> {
     let script = script_of(word)?;
     let chars: Vec<char> = word.chars().collect();
     let mut end = chars.len();
@@ -33,11 +38,19 @@ pub fn autocorrect(word: &str, dict: &impl HasWords) -> Option<Change> {
             break;
         }
         let stem: String = chars[..end].iter().collect();
-        if letter_count(&stem) < 2 {
+        if letter_count(&stem) < 1 {
             break;
         }
         if dict.has(script, &normalize(&stem)) {
             return fix_caps_lock(script, &stem, &chars[end..]);
+        }
+        // A lone letter stays when the word before it belongs to this
+        // script's dictionary: the text is in this language, so the letter
+        // was typed on purpose.
+        if letter_count(&stem) == 1
+            && prev.is_some_and(|prev| dict.has(script, &normalize(prev)))
+        {
+            return None;
         }
         if let Some(converted) = transpose(script, &stem) {
             if dict.has(script.other(), &normalize(&converted)) {
@@ -187,91 +200,106 @@ mod tests {
     #[test]
     fn switches_wrong_layout_words() {
         let dict = dict();
-        assert_eq!(autocorrect("ghbdtn", &dict).unwrap().text, "привет");
-        assert_eq!(autocorrect("Ghbdtn", &dict).unwrap().text, "Привет");
-        assert_eq!(autocorrect("cj,frf", &dict).unwrap().text, "собака");
-        assert_eq!(autocorrect("[jhjij", &dict).unwrap().text, "хорошо");
-        assert_eq!(autocorrect("руддщ", &dict).unwrap().text, "hello");
-        assert_eq!(autocorrect("jy", &dict).unwrap().text, "он");
-        assert_eq!(autocorrect("xnj", &dict).unwrap().text, "что");
+        assert_eq!(autocorrect("ghbdtn", &dict, None).unwrap().text, "привет");
+        assert_eq!(autocorrect("Ghbdtn", &dict, None).unwrap().text, "Привет");
+        assert_eq!(autocorrect("cj,frf", &dict, None).unwrap().text, "собака");
+        assert_eq!(autocorrect("[jhjij", &dict, None).unwrap().text, "хорошо");
+        assert_eq!(autocorrect("руддщ", &dict, None).unwrap().text, "hello");
+        assert_eq!(autocorrect("jy", &dict, None).unwrap().text, "он");
+        assert_eq!(autocorrect("xnj", &dict, None).unwrap().text, "что");
     }
 
     #[test]
     fn stuck_shift_on_the_second_letter_becomes_one_capital() {
         let dict = MapDict::new(&[], &["продолжаем", "привет", "собака"]);
-        assert_eq!(autocorrect("GHjljk;ftv", &dict).unwrap().text, "Продолжаем");
-        assert_eq!(autocorrect("GHbdtn", &dict).unwrap().text, "Привет");
-        assert_eq!(autocorrect("CJ,frf", &dict).unwrap().text, "Собака");
-        assert_eq!(autocorrect("GHBDTN", &dict).unwrap().text, "ПРИВЕТ");
-        assert_eq!(autocorrect("GhBdtn", &dict).unwrap().text, "ПрИвет");
+        assert_eq!(autocorrect("GHjljk;ftv", &dict, None).unwrap().text, "Продолжаем");
+        assert_eq!(autocorrect("GHbdtn", &dict, None).unwrap().text, "Привет");
+        assert_eq!(autocorrect("CJ,frf", &dict, None).unwrap().text, "Собака");
+        assert_eq!(autocorrect("GHBDTN", &dict, None).unwrap().text, "ПРИВЕТ");
+        assert_eq!(autocorrect("GhBdtn", &dict, None).unwrap().text, "ПрИвет");
         assert_eq!(force_convert("GHjljk;ftv").unwrap().text, "Продолжаем");
     }
 
     #[test]
     fn keeps_real_words_and_unknowns() {
         let dict = dict();
-        assert!(autocorrect("hello", &dict).is_none());
-        assert!(autocorrect("привет", &dict).is_none());
-        assert!(autocorrect("on", &dict).is_none());
-        assert!(autocorrect("asdf", &dict).is_none());
-        assert!(autocorrect("q", &dict).is_none());
-        assert!(autocorrect("cat", &dict).is_none());
-        assert!(autocorrect("сфе", &dict).is_none());
+        assert!(autocorrect("hello", &dict, None).is_none());
+        assert!(autocorrect("привет", &dict, None).is_none());
+        assert!(autocorrect("on", &dict, None).is_none());
+        assert!(autocorrect("asdf", &dict, None).is_none());
+        assert!(autocorrect("q", &dict, None).is_none());
+        assert!(autocorrect("cat", &dict, None).is_none());
+        assert!(autocorrect("сфе", &dict, None).is_none());
+    }
+
+    #[test]
+    fn lone_letter_uses_the_word_before() {
+        let dict = MapDict::new(&["hello", "the"], &["в", "привет"]);
+        assert_eq!(autocorrect("d", &dict, None).unwrap().text, "в");
+        assert_eq!(autocorrect("d,", &dict, None).unwrap().text, "в,");
+        assert_eq!(autocorrect("d", &dict, Some("привет")).unwrap().text, "в");
+        assert!(autocorrect("d", &dict, Some("the")).is_none());
+        assert!(autocorrect("d", &dict, Some("asdf")).is_some());
+        assert!(autocorrect("в", &dict, None).is_none());
+        assert_eq!(
+            autocorrect("ghbdtn", &dict, Some("the")).unwrap().text,
+            "привет"
+        );
     }
 
     #[test]
     fn peels_trailing_punctuation() {
         let dict = dict();
-        assert_eq!(autocorrect("ghbdtn,", &dict).unwrap().text, "привет,");
-        assert_eq!(autocorrect("ghbdtn.", &dict).unwrap().text, "привет.");
-        assert!(autocorrect("hello,", &dict).is_none());
+        assert_eq!(autocorrect("ghbdtn,", &dict, None).unwrap().text, "привет,");
+        assert_eq!(autocorrect("ghbdtn.", &dict, None).unwrap().text, "привет.");
+        assert!(autocorrect("hello,", &dict, None).is_none());
     }
 
     #[test]
     fn caps_lock_on_the_first_letter_flips_case() {
         let dict = dict();
-        let ru = autocorrect("пРИВЕТ", &dict).unwrap();
+        let ru = autocorrect("пРИВЕТ", &dict, None).unwrap();
         assert_eq!(ru.text, "Привет");
         assert_eq!(ru.typed_in, Script::Ru);
         assert_eq!(ru.switch_to, Script::Ru);
         assert!(ru.release_caps);
-        assert!(!autocorrect("ghbdtn", &dict).unwrap().release_caps);
-        assert_eq!(autocorrect("пРИВЕТ,", &dict).unwrap().text, "Привет,");
+        assert!(!autocorrect("ghbdtn", &dict, None).unwrap().release_caps);
+        assert_eq!(autocorrect("пРИВЕТ,", &dict, None).unwrap().text, "Привет,");
 
-        let en = autocorrect("hELLO", &dict).unwrap();
+        let en = autocorrect("hELLO", &dict, None).unwrap();
         assert_eq!(en.text, "Hello");
         assert_eq!(en.typed_in, Script::En);
         assert_eq!(en.switch_to, Script::En);
-        assert_eq!(autocorrect("hELLO,", &dict).unwrap().text, "Hello,");
+        assert_eq!(autocorrect("hELLO,", &dict, None).unwrap().text, "Hello,");
 
         let yo = MapDict::new(&[], &["ежик"]);
-        assert_eq!(autocorrect("ёЖИК", &yo).unwrap().text, "Ёжик");
+        assert_eq!(autocorrect("ёЖИК", &yo, None).unwrap().text, "Ёжик");
         let short = MapDict::new(&[], &["на"]);
-        assert_eq!(autocorrect("нА", &short).unwrap().text, "На");
+        assert_eq!(autocorrect("нА", &short, None).unwrap().text, "На");
         let abbr = MapDict::new(&["ios"], &["сша"]);
-        assert_eq!(autocorrect("iOS", &abbr).unwrap().text, "Ios");
-        assert_eq!(autocorrect("сША", &abbr).unwrap().text, "Сша");
+        assert_eq!(autocorrect("iOS", &abbr, None).unwrap().text, "Ios");
+        assert_eq!(autocorrect("сША", &abbr, None).unwrap().text, "Сша");
     }
 
     #[test]
     fn other_case_patterns_stay() {
         let dict = dict();
-        assert!(autocorrect("ПРИВЕТ", &dict).is_none());
-        assert!(autocorrect("ПРивет", &dict).is_none());
-        assert!(autocorrect("пРивет", &dict).is_none());
-        assert!(autocorrect("Привет", &dict).is_none());
-        assert!(autocorrect("привет", &dict).is_none());
-        assert!(autocorrect("HELLO", &dict).is_none());
-        assert!(autocorrect("HEllo", &dict).is_none());
-        assert!(autocorrect("Hello", &dict).is_none());
+        assert!(autocorrect("ПРИВЕТ", &dict, None).is_none());
+        assert!(autocorrect("ПРивет", &dict, None).is_none());
+        assert!(autocorrect("пРивет", &dict, None).is_none());
+        assert!(autocorrect("Привет", &dict, None).is_none());
+        assert!(autocorrect("привет", &dict, None).is_none());
+        assert!(autocorrect("HELLO", &dict, None).is_none());
+        assert!(autocorrect("HEllo", &dict, None).is_none());
+        assert!(autocorrect("Hello", &dict, None).is_none());
         let unknown = MapDict::new(&[], &[]);
-        assert!(autocorrect("пРИВЕТ", &unknown).is_none());
+        assert!(autocorrect("пРИВЕТ", &unknown, None).is_none());
     }
 
     #[test]
     fn yo_matches_dictionary_without_yo() {
         let dict = dict();
-        assert!(autocorrect("ещё", &dict).is_none());
+        assert!(autocorrect("ещё", &dict, None).is_none());
     }
 
     #[test]
@@ -287,35 +315,35 @@ mod tests {
         let dict = StaticDict::load();
         assert!(dict.has(Script::Ru, "привет"));
         assert!(dict.has(Script::En, "hello"));
-        assert_eq!(autocorrect("ghbdtn", &dict).unwrap().text, "привет");
-        assert_eq!(autocorrect("cj,frf", &dict).unwrap().text, "собака");
-        assert_eq!(autocorrect("[jhjij", &dict).unwrap().text, "хорошо");
-        assert_eq!(autocorrect("руддщ", &dict).unwrap().text, "hello");
-        assert!(autocorrect("hello", &dict).is_none());
-        assert!(autocorrect("привет", &dict).is_none());
-        assert_eq!(autocorrect("пРИВЕТ", &dict).unwrap().text, "Привет");
-        assert_eq!(autocorrect("hELLO", &dict).unwrap().text, "Hello");
-        assert!(autocorrect("ПРИВЕТ", &dict).is_none());
-        assert!(autocorrect("ПРивет", &dict).is_none());
-        assert!(autocorrect("the", &dict).is_none());
-        assert!(autocorrect("собака", &dict).is_none());
-        assert_eq!(autocorrect("пше", &dict).unwrap().text, "git");
-        assert_eq!(autocorrect("вшаа", &dict).unwrap().text, "diff");
-        assert_eq!(autocorrect("кь", &dict).unwrap().text, "rm");
-        assert_eq!(autocorrect("згдд", &dict).unwrap().text, "pull");
-        assert_eq!(autocorrect("св", &dict).unwrap().text, "cd");
+        assert_eq!(autocorrect("ghbdtn", &dict, None).unwrap().text, "привет");
+        assert_eq!(autocorrect("cj,frf", &dict, None).unwrap().text, "собака");
+        assert_eq!(autocorrect("[jhjij", &dict, None).unwrap().text, "хорошо");
+        assert_eq!(autocorrect("руддщ", &dict, None).unwrap().text, "hello");
+        assert!(autocorrect("hello", &dict, None).is_none());
+        assert!(autocorrect("привет", &dict, None).is_none());
+        assert_eq!(autocorrect("пРИВЕТ", &dict, None).unwrap().text, "Привет");
+        assert_eq!(autocorrect("hELLO", &dict, None).unwrap().text, "Hello");
+        assert!(autocorrect("ПРИВЕТ", &dict, None).is_none());
+        assert!(autocorrect("ПРивет", &dict, None).is_none());
+        assert!(autocorrect("the", &dict, None).is_none());
+        assert!(autocorrect("собака", &dict, None).is_none());
+        assert_eq!(autocorrect("пше", &dict, None).unwrap().text, "git");
+        assert_eq!(autocorrect("вшаа", &dict, None).unwrap().text, "diff");
+        assert_eq!(autocorrect("кь", &dict, None).unwrap().text, "rm");
+        assert_eq!(autocorrect("згдд", &dict, None).unwrap().text, "pull");
+        assert_eq!(autocorrect("св", &dict, None).unwrap().text, "cd");
         assert!(!dict.has(Script::Ru, "пше"));
         assert!(dict.has(Script::En, "..."));
-        let dots = autocorrect("ююю", &dict).unwrap();
+        let dots = autocorrect("ююю", &dict, None).unwrap();
         assert_eq!(dots.text, "...");
         assert_eq!(dots.switch_to, Script::En);
-        assert_eq!(autocorrect("ЮЮЮ", &dict).unwrap().text, "...");
-        assert!(autocorrect("юю", &dict).is_none());
+        assert_eq!(autocorrect("ЮЮЮ", &dict, None).unwrap().text, "...");
+        assert!(autocorrect("юю", &dict, None).is_none());
         for word in [
             "code", "file", "data", "true", "false", "name", "test", "main",
         ] {
             assert!(
-                autocorrect(word, &dict).is_none(),
+                autocorrect(word, &dict, None).is_none(),
                 "{word} should stay as typed"
             );
         }

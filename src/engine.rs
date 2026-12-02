@@ -55,6 +55,10 @@ pub struct Engine {
     /// Cleared on pause, navigation, password fields, and the next word.
     /// A space after `.` or `,` stays attached, so Pause can still reach it.
     last: Option<Saved>,
+    /// The last committed word as it stands on screen. A lone letter is
+    /// translated only when this word is not a dictionary word of the layout
+    /// the letter is typed in.
+    prev: Option<String>,
 }
 
 impl Engine {
@@ -64,6 +68,7 @@ impl Engine {
             overflow: false,
             suppress_ahead: false,
             last: None,
+            prev: None,
         }
     }
 
@@ -72,6 +77,7 @@ impl Engine {
         self.overflow = false;
         self.suppress_ahead = false;
         self.last = None;
+        self.prev = None;
     }
 
     pub fn push_glyph(&mut self, ch: char) {
@@ -95,6 +101,7 @@ impl Engine {
             // the wrong place, so drop the saved replacement.
             self.last = None;
             self.suppress_ahead = false;
+            self.prev = None;
         }
     }
 
@@ -118,6 +125,7 @@ impl Engine {
         if overflow {
             self.last = None;
             self.suppress_ahead = false;
+            self.prev = Some(original);
             return None;
         }
         if original.is_empty() {
@@ -140,13 +148,16 @@ impl Engine {
         self.last = None;
         if suppress {
             self.remember_literal(&original, term);
+            self.prev = Some(original);
             return None;
         }
-        let Some(change) = autocorrect(&original, dict) else {
+        let Some(change) = autocorrect(&original, dict, self.prev.as_deref()) else {
             self.remember_literal(&original, term);
+            self.prev = Some(original);
             return None;
         };
         let caps = change.release_caps.then_some(false);
+        self.prev = Some(change.text.clone());
         let rewrite = Rewrite {
             delete: original.chars().count(),
             insert: change.text.clone(),
@@ -206,7 +217,11 @@ impl Engine {
         }
         let original: String = self.buf.iter().collect();
         self.buf.clear();
-        let change = force_convert(&original)?;
+        let Some(change) = force_convert(&original) else {
+            self.prev = Some(original);
+            return None;
+        };
+        self.prev = Some(change.text.clone());
         let rewrite = Rewrite {
             delete: original.chars().count(),
             insert: change.text.clone(),
@@ -264,6 +279,7 @@ impl Engine {
             spaces: saved.extra_spaces,
             caps: saved.original_caps,
         };
+        self.prev = Some(saved.original.clone());
         self.last = Some(Saved {
             original: saved.inserted,
             original_script: saved.inserted_script,
@@ -425,6 +441,23 @@ mod tests {
         let mut engine = Engine::new();
         type_word(&mut engine, "hello");
         assert!(engine.end_word(Term::Space, &dict).is_none());
+    }
+
+    #[test]
+    fn lone_letter_follows_the_word_before() {
+        let dict = MapDict::new(&["the", "hello"], &["в", "привет"]);
+        let mut engine = Engine::new();
+        type_word(&mut engine, "the");
+        assert!(engine.end_word(Term::Space, &dict).is_none());
+        engine.push_glyph('d');
+        assert!(engine.end_word(Term::Space, &dict).is_none());
+
+        let mut engine = Engine::new();
+        type_word(&mut engine, "ghbdtn");
+        engine.end_word(Term::Space, &dict).unwrap();
+        engine.push_glyph('d');
+        let rewrite = engine.end_word(Term::Space, &dict).unwrap();
+        assert_eq!(rewrite.insert, "в");
     }
 
     #[test]

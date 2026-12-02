@@ -121,7 +121,7 @@ fn is_extra_en(word: &str) -> bool {
 
 fn is_ru_word(word: &str) -> bool {
     let len = word.chars().count();
-    (2..=20).contains(&len) && word.chars().all(|ch| ('а'..='я').contains(&ch))
+    (1..=20).contains(&len) && word.chars().all(|ch| ('а'..='я').contains(&ch))
 }
 
 fn is_shipped_ru(word: &str) -> bool {
