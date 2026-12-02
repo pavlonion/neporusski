@@ -482,8 +482,12 @@ fn class_letter_key(def: &KeyDef, shift: bool, caps: bool, script: Script) -> Ke
 }
 
 /// What `ch`, typed in `from`, becomes on the same key in the other layout.
-/// `!` stays `!`. A Russian comma (Shift+/) becomes `?`, and English `&` becomes `?`.
+/// `!` stays `!` and a period stays a period: both layouts have their own key
+/// for it. A Russian comma (Shift+/) becomes `?`, and English `&` becomes `?`.
 pub fn other_mark(from: Script, ch: char) -> Option<char> {
+    if ch == '.' {
+        return Some('.');
+    }
     let chord = chord_for(from, ch)?;
     match classify(chord.code, chord.shift, false, from.other()) {
         KeyClass::Glyph(out) | KeyClass::End(Term::Mark(out)) => Some(out),
@@ -658,6 +662,8 @@ mod tests {
         assert_eq!(other_mark(Script::En, '&'), Some('?'));
         assert_eq!(other_mark(Script::En, '!'), Some('!'));
         assert_eq!(other_mark(Script::Ru, '?'), Some('&'));
+        assert_eq!(other_mark(Script::Ru, '.'), Some('.'));
+        assert_eq!(other_mark(Script::En, '.'), Some('.'));
     }
 
     #[test]

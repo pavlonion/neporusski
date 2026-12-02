@@ -385,6 +385,16 @@ mod tests {
     }
 
     #[test]
+    fn period_is_not_translated_by_a_rewrite() {
+        let dict = dict();
+        let mut engine = Engine::new();
+        type_word(&mut engine, "руддщ");
+        let rewrite = engine.end_word(Term::Mark('.'), &dict).unwrap();
+        assert_eq!(rewrite.insert, "hello");
+        assert_eq!(rewrite.term, Some(Term::Mark('.')));
+    }
+
+    #[test]
     fn pause_toggles_the_same_word() {
         let mut engine = Engine::new();
         type_word(&mut engine, "ghbdtn");
