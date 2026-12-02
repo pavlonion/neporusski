@@ -44,6 +44,15 @@ pub fn autocorrect(word: &str, dict: &impl HasWords, prev: Option<&str>) -> Opti
         if dict.has(script, &normalize(&stem)) {
             return fix_caps_lock(script, &stem, &chars[end..]);
         }
+        // Caps Lock and Shift spell abbreviations: `ПШЕ` and `GHBDTN` are
+        // not words to translate.
+        if stem
+            .chars()
+            .filter(|ch| ch.is_alphabetic())
+            .all(|ch| ch.is_uppercase())
+        {
+            return None;
+        }
         // A lone letter stays when the word before it belongs to this
         // script's dictionary: the text is in this language, so the letter
         // was typed on purpose.
@@ -215,7 +224,7 @@ mod tests {
         assert_eq!(autocorrect("GHjljk;ftv", &dict, None).unwrap().text, "Продолжаем");
         assert_eq!(autocorrect("GHbdtn", &dict, None).unwrap().text, "Привет");
         assert_eq!(autocorrect("CJ,frf", &dict, None).unwrap().text, "Собака");
-        assert_eq!(autocorrect("GHBDTN", &dict, None).unwrap().text, "ПРИВЕТ");
+        assert!(autocorrect("GHBDTN", &dict, None).is_none());
         assert_eq!(autocorrect("GhBdtn", &dict, None).unwrap().text, "ПрИвет");
         assert_eq!(force_convert("GHjljk;ftv").unwrap().text, "Продолжаем");
     }
@@ -297,6 +306,16 @@ mod tests {
     }
 
     #[test]
+    fn all_capitals_stay_as_abbreviations() {
+        let dict = MapDict::new(&["git"], &["привет"]);
+        assert!(autocorrect("ПШЕ", &dict, None).is_none());
+        assert!(autocorrect("GHBDTN", &dict, None).is_none());
+        assert!(autocorrect("D", &dict, None).is_none());
+        assert_eq!(autocorrect("Ghbdtn", &dict, None).unwrap().text, "Привет");
+        assert_eq!(force_convert("GHBDTN").unwrap().text, "ПРИВЕТ");
+    }
+
+    #[test]
     fn yo_matches_dictionary_without_yo() {
         let dict = dict();
         assert!(autocorrect("ещё", &dict, None).is_none());
@@ -337,7 +356,7 @@ mod tests {
         let dots = autocorrect("ююю", &dict, None).unwrap();
         assert_eq!(dots.text, "...");
         assert_eq!(dots.switch_to, Script::En);
-        assert_eq!(autocorrect("ЮЮЮ", &dict, None).unwrap().text, "...");
+        assert!(autocorrect("ЮЮЮ", &dict, None).is_none());
         assert!(autocorrect("юю", &dict, None).is_none());
         for word in [
             "code", "file", "data", "true", "false", "name", "test", "main",
