@@ -41,6 +41,7 @@ unstaged
 wip
 worktree
 worktrees
+ru
 # Команды, которые иначе перекладываются в русские слова.
 bg
 cc
