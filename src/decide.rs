@@ -61,17 +61,15 @@ pub fn autocorrect(word: &str, dict: &impl HasWords, prev: Option<&str>) -> Opti
         {
             return None;
         }
-        if let Some(converted) = transpose(script, &stem) {
-            if dict.has(script.other(), &normalize(&converted)) {
-                let mut text = drop_stuck_shift(&converted);
-                text.extend(chars[end..].iter().copied());
-                return Some(Change {
-                    text,
-                    typed_in: script,
-                    switch_to: script.other(),
-                    release_caps: false,
-                });
-            }
+        if let Some(converted) = other_word(script, &stem, dict) {
+            let mut text = drop_stuck_shift(&converted);
+            text.extend(chars[end..].iter().copied());
+            return Some(Change {
+                text,
+                typed_in: script,
+                switch_to: script.other(),
+                release_caps: false,
+            });
         }
         if end == 0 {
             break;
@@ -83,6 +81,30 @@ pub fn autocorrect(word: &str, dict: &impl HasWords, prev: Option<&str>) -> Opti
         end -= 1;
     }
     None
+}
+
+/// The stem as a word of the other layout, or `None`. An underscore joins
+/// the word: `my_var` translates only when every part does, and half of it
+/// is never changed.
+fn other_word(script: Script, stem: &str, dict: &impl HasWords) -> Option<String> {
+    if !stem.contains('_') {
+        let converted = transpose(script, stem)?;
+        return dict
+            .has(script.other(), &normalize(&converted))
+            .then_some(converted);
+    }
+    let mut out = String::with_capacity(stem.len());
+    for part in stem.split('_') {
+        let converted = transpose(script, part)?;
+        if !dict.has(script.other(), &normalize(&converted)) {
+            return None;
+        }
+        if !out.is_empty() {
+            out.push('_');
+        }
+        out.push_str(&converted);
+    }
+    Some(out)
 }
 
 /// Transpose the current word without asking the dictionary.
@@ -254,6 +276,15 @@ mod tests {
             autocorrect("ghbdtn", &dict, Some("the")).unwrap().text,
             "привет"
         );
+    }
+
+    #[test]
+    fn underscored_word_is_one_word() {
+        let dict = MapDict::new(&["my", "var"], &[]);
+        assert_eq!(autocorrect("ьн_мфк", &dict, None).unwrap().text, "my_var");
+        assert!(autocorrect("ьн_хзх", &dict, None).is_none());
+        assert!(autocorrect("_ьн", &dict, None).is_none());
+        assert_eq!(force_convert("ьн_мфк").unwrap().text, "my_var");
     }
 
     #[test]

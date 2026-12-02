@@ -442,6 +442,11 @@ pub fn classify(scan: u16, shift: bool, caps: bool, script: Script) -> KeyClass 
         } else {
             def.plain
         };
+        if ch == '_' {
+            // An underscore joins the word: `my_var` is one word. A hyphen
+            // stays a terminator and splits `my-var` into two.
+            return KeyClass::Glyph('_');
+        }
         return KeyClass::End(Term::Mark(ch));
     }
     KeyClass::Other
@@ -496,6 +501,10 @@ pub fn other_mark(from: Script, ch: char) -> Option<char> {
 }
 
 pub fn other_char(from: Script, ch: char) -> Option<char> {
+    if ch == '_' {
+        // Both layouts print it from the same key.
+        return Some('_');
+    }
     let lower = ch.to_lowercase().next()?;
     let upper = ch.is_uppercase();
     for key in KEYS {
@@ -658,6 +667,7 @@ mod tests {
         assert_eq!(transpose(Script::En, "[jhjij").as_deref(), Some("хорошо"));
         assert_eq!(transpose(Script::En, "Ghbdtn").as_deref(), Some("Привет"));
         assert_eq!(transpose(Script::Ru, "руддщ").as_deref(), Some("hello"));
+        assert_eq!(transpose(Script::En, "my_var").as_deref(), Some("ьн_мфк"));
         assert_eq!(other_mark(Script::Ru, ','), Some('?'));
         assert_eq!(other_mark(Script::En, '&'), Some('?'));
         assert_eq!(other_mark(Script::En, '!'), Some('!'));
@@ -712,6 +722,18 @@ mod tests {
         assert_eq!(
             classify(0x02, false, false, Script::En),
             KeyClass::End(Term::Mark('1'))
+        );
+        assert_eq!(
+            classify(0x0C, true, false, Script::En),
+            KeyClass::Glyph('_')
+        );
+        assert_eq!(
+            classify(0x0C, true, false, Script::Ru),
+            KeyClass::Glyph('_')
+        );
+        assert_eq!(
+            classify(0x0C, false, false, Script::En),
+            KeyClass::End(Term::Mark('-'))
         );
         assert_eq!(
             classify(0x04, true, false, Script::Ru),
